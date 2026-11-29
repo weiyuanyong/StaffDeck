@@ -74,9 +74,7 @@ export default function LoginPage({ onLogin }: LoginPageProps) {
             我们来做什么？
           </span>
           <h1 className="mt-[6px] text-center text-[54px] font-semibold leading-[80px] tracking-[1.08px] text-[#18181a]">
-            StaffDeck
-            <br />
-            数字员工运营平台
+            明佳数字员工系统
           </h1>
 
           {!showForm ? (
