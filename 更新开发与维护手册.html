@@ -185,7 +185,34 @@ git rebase --continue</pre>
   <tr><td>验证健康</td><td><code>curl.exe http://127.0.0.1:5173/api/health</code> → <code>{"status":"ok"}</code></td></tr>
 </table>
 
-<h2>五、GitHub 访问方式（已配置，勿重复配）</h2>
+<h2>五、构建与测试</h2>
+
+<p>改动后务必先跑检查、再构建、最后跑测试，确认无误再提交。以下命令都在 <code>frontend-enterprise/</code> 目录下执行。</p>
+
+<h3>1. 构建前检查（改了 UI 文本必跑）</h3>
+<pre>npm run i18n:check     # i18n 一致性：所有中文字符串必须有英文翻译
+npm run config:check   # vite 环境变量用法检查</pre>
+
+<div class="warn">
+  <strong>i18n 检查的坑</strong>：只要你在 <code>.tsx/.ts</code> 里新增了<strong>中文字符串</strong>（含 JSX 文本、<code>alt</code> 属性、模板字符串），<code>i18n:check</code> 就要求它在 <code>src/i18n/en.json</code> 里有对应英文条目，否则报 <code>Missing English translations</code> 并以退出码 1 失败。
+  修复：按「中文 key → 英文 value」模式往 <code>en.json</code> 加一条即可。例如本次改名补了：
+  <pre>"明佳数字员工系统": "Mingjia Digital Employee System",
+"欢迎使用明佳数字员工系统": "Welcome to Mingjia Digital Employee System"</pre>
+</div>
+
+<h3>2. 完整构建（类型检查 + 生产打包）</h3>
+<pre>npm run build          # tsc -b && vite build</pre>
+<p>产物在 <code>frontend-enterprise/dist/</code>。验证 logo 是否打包：<code>ls dist/assets/ | grep -i logo</code>，应看到 <code>LOGO-*.png</code>。构建时的 chunk 大小警告（&gt;500kB）是原项目预存的性能提示，非错误。</p>
+
+<h3>3. 前端单元测试</h3>
+<pre>npm test               # vitest run</pre>
+
+<h3>4. 后端测试（改了 backend/ 时）</h3>
+<pre># 需先建 backend/.venv 并装依赖：py -3 -m venv backend\.venv 后 pip install -e "backend[dev]"
+backend\.venv\Scripts\python.exe -m pytest backend/tests    # 后端测试
+backend\.venv\Scripts\ruff check backend                      # Python 风格检查</pre>
+
+<h2>六、GitHub 访问方式（已配置，勿重复配）</h2>
 
 <div class="card">
   <h3>1. HTTPS 代理</h3>
@@ -203,7 +230,7 @@ git config https.proxy http://127.0.0.1:7890</pre>
   <strong>注意</strong>：本机无 <code>gh</code> CLI、无全局 credential.helper。拉取上游（<code>origin</code>，HTTPS）走代理；推送 fork（<code>mine</code>，SSH）直连。
 </div>
 
-<h2>六、注意事项</h2>
+<h2>七、注意事项</h2>
 
 <ul>
   <li><strong><code>lefthook.yml</code> 是 untracked 文件</strong>：仓库原有的未跟踪文件，与品牌改动无关，<strong>不要提交</strong>。</li>
@@ -212,7 +239,7 @@ git config https.proxy http://127.0.0.1:7890</pre>
   <li><strong>本目录的 <code>.git</code> 是「孤儿」</strong>：根仓库 ignore 了它，不会随根仓库备份到 Gitea。定制分支靠推到 <code>mine</code>（GitHub fork）做备份。</li>
 </ul>
 
-<h2>七、重新裁剪/更换 logo（备忘）</h2>
+<h2>八、重新裁剪/更换 logo（备忘）</h2>
 
 <p>若以后要换 logo，源图放任意位置，用 Pillow 居中裁剪成方形并生成各尺寸图标：</p>
 <pre># 需要 Pillow（临时用，可装到根 .venv： .venv/Scripts/python.exe -m pip install pillow）
