@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>明佳数字员工系统 · 更新开发与维护手册</title>
+<style>
+  :root {
+    --bg: #f7f8fa;
+    --card: #ffffff;
+    --text: #1f2328;
+    --muted: #59636e;
+    --line: #d0d7de;
+    --accent: #2563eb;
+    --accent-soft: #eff6ff;
+    --warn: #9a6700;
+    --warn-soft: #fff8c5;
+    --code-bg: #f6f8fa;
+    --code-text: #1f2328;
+    --mono: "SFMono-Regular", Consolas, "Liberation Mono", Menlo, monospace;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    line-height: 1.7;
+    font-size: 15px;
+  }
+  .wrap { max-width: 900px; margin: 0 auto; padding: 40px 24px 80px; }
+  header {
+    background: linear-gradient(135deg, #1e3a8a, #2563eb);
+    color: #fff;
+    border-radius: 14px;
+    padding: 32px 36px;
+    margin-bottom: 28px;
+  }
+  header h1 { margin: 0 0 8px; font-size: 26px; letter-spacing: 1px; }
+  header p { margin: 0; opacity: .85; font-size: 14px; }
+  h2 {
+    font-size: 20px;
+    margin: 40px 0 14px;
+    padding-left: 12px;
+    border-left: 4px solid var(--accent);
+  }
+  h3 { font-size: 16px; margin: 24px 0 10px; }
+  p { margin: 10px 0; }
+  .card {
+    background: var(--card);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 18px 22px;
+    margin: 14px 0;
+  }
+  .muted { color: var(--muted); }
+  code {
+    font-family: var(--mono);
+    background: var(--code-bg);
+    padding: 2px 6px;
+    border-radius: 5px;
+    font-size: 13px;
+  }
+  pre {
+    background: #0d1117;
+    color: #e6edf3;
+    padding: 16px 18px;
+    border-radius: 10px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 13px;
+    line-height: 1.6;
+    margin: 12px 0;
+  }
+  pre code { background: none; padding: 0; color: inherit; font-size: inherit; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 14px 0;
+    font-size: 14px;
+    background: var(--card);
+  }
+  th, td {
+    border: 1px solid var(--line);
+    padding: 9px 12px;
+    text-align: left;
+    vertical-align: top;
+  }
+  th { background: #f0f3f6; font-weight: 600; }
+  .tip {
+    background: var(--accent-soft);
+    border-left: 4px solid var(--accent);
+    padding: 12px 16px;
+    border-radius: 6px;
+    margin: 14px 0;
+  }
+  .warn {
+    background: var(--warn-soft);
+    border-left: 4px solid var(--warn);
+    padding: 12px 16px;
+    border-radius: 6px;
+    margin: 14px 0;
+  }
+  ul, ol { padding-left: 24px; }
+  li { margin: 6px 0; }
+  .tree { font-family: var(--mono); font-size: 13px; line-height: 1.8; }
+  footer { margin-top: 48px; color: var(--muted); font-size: 13px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <h1>明佳数字员工系统 · 更新开发与维护手册</h1>
+  <p>StaffDeck 嵌套仓库 · 品牌定制 · 上游更新流程 · GitHub 访问方式</p>
+</header>
+
+<p class="muted">更新日期：2026-11-29　|　适用目录：<code>apps/digital-employees/</code></p>
+
+<h2>一、项目结构与 git 拓扑（先看懂，其余都建立在这之上）</h2>
+
+<p>本目录是「套娃」结构：<strong>根仓库</strong>套着一个<strong>独立 git 仓库</strong>，两层互不感知。</p>
+
+<pre class="tree">mingjia-ai（根仓库，origin = 本地 Gitea）
+ └─ apps/digital-employees/   ← 根仓库 .gitignore 第 95 行忽略此目录，根仓库不跟踪它任何文件
+      └─ .git/                ← 独立 git 仓库，origin = GitHub OpenBMB/StaffDeck（上游）</pre>
+
+<div class="card">
+  <h3>remote 配置表</h3>
+  <table>
+    <tr><th>remote</th><th>URL</th><th>用途</th></tr>
+    <tr><td><code>origin</code></td><td><code>https://github.com/OpenBMB/StaffDeck.git</code></td><td>上游，<strong>只拉取</strong>，不推送</td></tr>
+    <tr><td><code>mine</code></td><td><code>git@github.com:weiyuanyong/StaffDeck.git</code>（SSH）</td><td>自己的 fork，<strong>推送定制分支</strong></td></tr>
+  </table>
+</div>
+
+<div class="tip">
+  <strong>关键结论</strong>：改名称/logo 必须改在「嵌套仓库」这一层，用<strong>独立分支承接</strong>（当前是 <code>mingjia-branding</code>），而不是直接改工作区文件。这样上游更新靠 <code>rebase</code> 追平，品牌改动永远挂在最上面，互不污染。
+</div>
+
+<h2>二、已完成的品牌定制</h2>
+
+<p>网站名称：<strong>明佳数字员工系统</strong>。logo 源图 <code>apps/mingjia/logo.jpg</code>（1332×1626 竖版），已用 Pillow 居中裁剪为方形。</p>
+
+<table>
+  <tr><th>改什么</th><th>文件</th></tr>
+  <tr><td>浏览器标签页标题</td><td><code>frontend-enterprise/index.html</code>（<code>&lt;title&gt;</code>）</td></tr>
+  <tr><td>左上角 logo + 字标</td><td><code>frontend-enterprise/src/components/BrandLogo.tsx</code>（import 换成 <code>LOGO.png</code>，字标改中文）</td></tr>
+  <tr><td>登录页大字</td><td><code>frontend-enterprise/src/pages/LoginPage.tsx</code></td></tr>
+  <tr><td>欢迎语</td><td><code>frontend-enterprise/src/components/OnboardingGuide.tsx</code></td></tr>
+  <tr><td>favicon / 图标</td><td><code>frontend-enterprise/public/favicon.ico</code>、<code>favicon.png</code>、<code>staffdeck-icon.png</code></td></tr>
+  <tr><td>logo 图形</td><td><code>frontend-enterprise/src/assets/LOGO.png</code>（方形，256×256）</td></tr>
+</table>
+
+<h2>三、更新上游（核心流程，每次上游发新版都这么做）</h2>
+
+<pre>cd apps/digital-employees
+
+git fetch origin                       # 1. 拉上游最新（不动你的代码）
+git checkout mingjia-branding          # 2. 切到定制分支
+git rebase origin/main                 # 3. 把品牌提交「重放」到最新上游之上
+git push -f mine mingjia-branding      # 4. 推回 fork（rebase 改了历史，必须 -f）</pre>
+
+<h3>为什么用 rebase 而不是 merge？</h3>
+<p>品牌改动集中在少数几个文件（标题、logo、字标），上游几乎不会动到它们，rebase 冲突面极小、通常能自动合上。即便冲突，也只会出现在 <code>BrandLogo.tsx</code>、<code>index.html</code> 这类文件。</p>
+
+<h3>冲突时怎么办</h3>
+<pre>git status                 # 看哪些文件冲突
+# 手动编辑冲突文件，保留「上游最新 + 你的品牌」两边改动
+git add &lt;冲突文件&gt;
+git rebase --continue</pre>
+
+<h3>为什么 -f（强推）安全？</h3>
+<p>这是你自己的 fork 分支，只有你一个人用，强推不影响任何人。但如果团队协作共用该分支，则不要强推。</p>
+
+<h2>四、日常命令速查</h2>
+
+<table>
+  <tr><th>操作</th><th>命令</th></tr>
+  <tr><td>更新上游 + 重放定制</td><td><code>git fetch origin && git checkout mingjia-branding && git rebase origin/main && git push -f mine mingjia-branding</code></td></tr>
+  <tr><td>查看当前分支/状态</td><td><code>git branch --show-current && git status --short</code></td></tr>
+  <tr><td>启动服务（Windows PowerShell）</td><td><code>.\scripts\dev_up.ps1 --detach</code></td></tr>
+  <tr><td>查看服务状态</td><td><code>.\scripts\dev_status.ps1</code></td></tr>
+  <tr><td>停止服务</td><td><code>.\scripts\dev_down.ps1</code></td></tr>
+  <tr><td>验证健康</td><td><code>curl.exe http://127.0.0.1:5173/api/health</code> → <code>{"status":"ok"}</code></td></tr>
+</table>
+
+<h2>五、GitHub 访问方式（已配置，勿重复配）</h2>
+
+<div class="card">
+  <h3>1. HTTPS 代理</h3>
+  <p>本机无法直连 github.com:443，需走本地 Clash 代理 <code>http://127.0.0.1:7890</code>。已在嵌套仓库配置（仓库级，不影响根仓库连本地 Gitea）：</p>
+  <pre>git config http.proxy http://127.0.0.1:7890
+git config https.proxy http://127.0.0.1:7890</pre>
+</div>
+
+<div class="card">
+  <h3>2. SSH 推送</h3>
+  <p><code>~/.ssh/id_ed25519</code> 已加到 GitHub 账号 <code>weiyuanyong</code>，SSH 直连 github.com:22 可用。推送 <code>mine</code> 走 SSH，无需 PAT、无需代理。</p>
+</div>
+
+<div class="warn">
+  <strong>注意</strong>：本机无 <code>gh</code> CLI、无全局 credential.helper。拉取上游（<code>origin</code>，HTTPS）走代理；推送 fork（<code>mine</code>，SSH）直连。
+</div>
+
+<h2>六、注意事项</h2>
+
+<ul>
+  <li><strong><code>lefthook.yml</code> 是 untracked 文件</strong>：仓库原有的未跟踪文件，与品牌改动无关，<strong>不要提交</strong>。</li>
+  <li><strong>旧 <code>LOGO.svg</code> 保留未删</strong>：已不被引用，但删除会扩大 diff、增加 rebase 冲突风险，留着无害。</li>
+  <li><strong>仍有多处 "StaffDeck" 字样未改</strong>：登录页副文案、教程页正文、<code>i18n/en.json</code> 里的 "登录 StaffDeck…" 等。其中部分属于<strong>产品功能术语</strong>（如「StaffDeck 托管执行」「StaffDeck 重启中」），改掉反而语义混乱；i18n 里品牌句需同步改代码 key 引用。建议先跑通现有改动，再决定是否彻底清理。</li>
+  <li><strong>本目录的 <code>.git</code> 是「孤儿」</strong>：根仓库 ignore 了它，不会随根仓库备份到 Gitea。定制分支靠推到 <code>mine</code>（GitHub fork）做备份。</li>
+</ul>
+
+<h2>七、重新裁剪/更换 logo（备忘）</h2>
+
+<p>若以后要换 logo，源图放任意位置，用 Pillow 居中裁剪成方形并生成各尺寸图标：</p>
+<pre># 需要 Pillow（临时用，可装到根 .venv： .venv/Scripts/python.exe -m pip install pillow）
+from PIL import Image
+src = r"新logo路径.jpg"
+im = Image.open(src).convert("RGB")
+w, h = im.size
+side = min(w, h)
+sq = im.crop(((w - side)//2, (h - side)//2, (w + side)//2, (h + side)//2))
+base = r"D:\mingjia\git\mingjia-ai\apps\digital-employees\frontend-enterprise"
+sq.resize((256,256), Image.LANCZOS).save(base + r"\public\favicon.png")
+sq.resize((180,180), Image.LANCZOS).save(base + r"\public\staffdeck-icon.png")
+sq.resize((32,32),  Image.LANCZOS).save(base + r"\public\favicon.ico", sizes=[(16,16),(32,32),(48,48)])
+sq.resize((256,256), Image.LANCZOS).save(base + r"\src\assets\LOGO.png")</pre>
+
+<footer>本手册由 Claude Code 生成 · 明佳数字员工系统（StaffDeck 定制）</footer>
+
+</div>
+</body>
+</html>
