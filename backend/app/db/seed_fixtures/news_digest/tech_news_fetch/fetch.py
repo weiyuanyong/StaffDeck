@@ -3,6 +3,9 @@
 纯逻辑（可单测）：normalize_url / parse_datetime / filter_by_time / dedup_by_url。
 main()：网络抓取，stdout 输出 JSON 数组 [{title,url,source,published_at}]，
         仅含发布时间在 [now-24h, now] 且已按 URL 去重的条目。
+
+时间口径：只用「内容发布时间」（RSS pubDate / Atom published / 提交时间），
+不用聚合器提交时间（HN created_at_i 是提交时间，会漏进旧新闻重提，故不用 HN）。
 """
 
 from __future__ import annotations
@@ -117,7 +120,7 @@ def dedup_by_url(items):
     return out
 
 
-# ---- 网络抓取（best-effort，单源失败不影响其它源）----
+# ---- 网络抓取（best-effort，单源失败不影响其它源，但记录到 stderr）----
 
 
 def _http_get(url: str, verify: bool = True) -> bytes:
@@ -127,52 +130,22 @@ def _http_get(url: str, verify: bool = True) -> bytes:
         return resp.read()
 
 
-def _fetch_hackernews():
-    now = datetime.datetime.now(tz=UTC)
-    ts_from = int((now - datetime.timedelta(hours=24)).timestamp())
-    items = []
-    for q in ("AI", "LLM", "agent", "harness"):
-        params = {
-            "query": q,
-            "tags": "story",
-            "hitsPerPage": "30",
-            "numericFilters": f"created_at_i>{ts_from}",
-        }
-        url = "https://hn.algolia.com/api/v1/search_by_date?" + urllib.parse.urlencode(params)
-        data = json.loads(_http_get(url).decode("utf-8"))
-        for h in data.get("hits", []):
-            title = (h.get("title") or "").strip()
-            link = h.get("url") or f"https://news.ycombinator.com/item?id={h.get('objectID')}"
-            if title and link:
-                items.append(
-                    {
-                        "title": title,
-                        "url": link,
-                        "source": "Hacker News",
-                        "published_at": h.get("created_at_i"),
-                    }
-                )
-    return items
-
-
-def _fetch_arxiv():
-    url = (
-        "https://export.arxiv.org/api/query?search_query=cat:cs.AI"
-        "&sortBy=submittedDate&sortOrder=descending&max_results=20"
-    )
-    # arXiv 证书链在本机 Python CA bundle 中缺失，只读公共 API，忽略校验
-    root = ET.fromstring(_http_get(url, verify=False))
+def _atom_items(url: str, source: str, verify: bool = True) -> list:
+    root = ET.fromstring(_http_get(url, verify=verify))
     items = []
     for e in root.iter(ATOM + "entry"):
         title = " ".join((e.findtext(ATOM + "title") or "").split())
         link = (e.findtext(ATOM + "id") or "").strip()
-        pub = (e.findtext(ATOM + "published") or "").strip()
+        if not link:
+            lnk = e.find(ATOM + "link")
+            link = (lnk.get("href") or "").strip() if lnk is not None else ""
+        pub = (e.findtext(ATOM + "published") or e.findtext(ATOM + "updated") or "").strip()
         if title and link:
-            items.append({"title": title, "url": link, "source": "arXiv", "published_at": pub})
+            items.append({"title": title, "url": link, "source": source, "published_at": pub})
     return items
 
 
-def _rss_items(url: str, source: str):
+def _rss_items(url: str, source: str) -> list:
     root = ET.fromstring(_http_get(url))
     items = []
     for item in root.iter("item"):
@@ -182,6 +155,30 @@ def _rss_items(url: str, source: str):
         if title and link:
             items.append({"title": title, "url": link, "source": source, "published_at": pub})
     return items
+
+
+def _fetch_qbitai():
+    return _rss_items("https://www.qbitai.com/feed", "量子位")
+
+
+def _fetch_geekpark():
+    return _rss_items("https://www.geekpark.net/rss", "极客公园")
+
+
+def _fetch_theverge():
+    return _atom_items(
+        "https://www.theverge.com/rss/ai-artificial-intelligence/index.xml", "The Verge"
+    )
+
+
+def _fetch_arxiv():
+    # arXiv 证书链在本机 Python CA bundle 中缺失，只读公共 API，忽略校验
+    return _atom_items(
+        "https://export.arxiv.org/api/query?search_query=cat:cs.AI"
+        "&sortBy=submittedDate&sortOrder=descending&max_results=20",
+        "arXiv",
+        verify=False,
+    )
 
 
 def _fetch_github_blog():
@@ -222,7 +219,9 @@ def _fetch_claude_changelog():
 
 
 SOURCES = [
-    _fetch_hackernews,
+    _fetch_qbitai,
+    _fetch_geekpark,
+    _fetch_theverge,
     _fetch_arxiv,
     _fetch_github_blog,
     _fetch_openai,
@@ -234,17 +233,21 @@ SOURCES = [
 def main(argv=None) -> int:
     now = datetime.datetime.now(tz=UTC)
     raw = []
+    failures = []
     for fn in SOURCES:
         try:
             raw.extend(fn())
-        except Exception:
-            continue  # 单源失败跳过
+        except Exception as exc:  # noqa: BLE001
+            failures.append(f"{fn.__name__}: {type(exc).__name__}: {exc}")
+    for msg in failures:
+        print(f"[fetch] 源失败 {msg}", file=sys.stderr)
     items = dedup_by_url(filter_by_time(raw, now))
     for it in items:
         pub = parse_datetime(it.get("published_at"))
         it["published_at"] = pub.isoformat() if pub else None
     json.dump(items, sys.stdout, ensure_ascii=False)
-    return 0
+    # 全部源都失败 → 非零退出，让编排层能区分「抓取失败」与「过去24h无新闻」
+    return 1 if (failures and not raw) else 0
 
 
 if __name__ == "__main__":

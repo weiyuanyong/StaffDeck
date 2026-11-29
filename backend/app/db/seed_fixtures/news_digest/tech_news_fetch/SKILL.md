@@ -7,5 +7,6 @@ description: 抓取过去 24 小时内的 AI 资讯/前沿技术/Agent 框架(ha
 
 - 结果条目结构：`{"title","url","source","published_at"}`，`published_at` 为 ISO8601 UTC。
 - 已按发布时间 `[now-24h, now]` 过滤；无/不可解析时间戳的条目已丢弃；已按规范化 URL 去重。
-- 来源：Hacker News、arXiv(cs.AI)、GitHub Blog、OpenAI/Codex、少数派、Claude Code changelog。
+- 来源：量子位、极客公园、The Verge(AI)、arXiv(cs.AI)、GitHub Blog、OpenAI/Codex、少数派、Claude Code changelog。
+- 时间口径 = 内容发布时间（RSS pubDate / Atom published），不用聚合器提交时间。
 - 调用方式：`python fetch.py`，读 stdout 的 JSON 即为结果。

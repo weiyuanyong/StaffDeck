@@ -124,25 +124,13 @@ class TestBuildPostContent(unittest.TestCase):
         post = push.build_post_content(digest)
         self.assertEqual(post["zh_cn"]["title"], "每日 AI 资讯摘要")
         content = post["zh_cn"]["content"]
-        # 1 栏目标题段 + 2 条目段 = 3 段
-        self.assertEqual(len(content), 3)
-        # 栏目标题段
+        # 1 栏目标题段 + 每条「文本段 + 链接段」= 1 + 2*2 = 5 段
+        self.assertEqual(len(content), 5)
         self.assertEqual(content[0], [{"tag": "text", "text": "【AI 资讯】"}])
-        # 第一条：文本行 + 链接行
-        self.assertEqual(
-            content[1],
-            [
-                {"tag": "text", "text": "1. t1 — s1"},
-                {"tag": "a", "text": "🔗", "href": "https://u1"},
-            ],
-        )
-        self.assertEqual(
-            content[2],
-            [
-                {"tag": "text", "text": "2. t2 — s2"},
-                {"tag": "a", "text": "🔗", "href": "https://u2"},
-            ],
-        )
+        self.assertEqual(content[1], [{"tag": "text", "text": "1. t1 — s1"}])
+        self.assertEqual(content[2], [{"tag": "a", "text": "🔗", "href": "https://u1"}])
+        self.assertEqual(content[3], [{"tag": "text", "text": "2. t2 — s2"}])
+        self.assertEqual(content[4], [{"tag": "a", "text": "🔗", "href": "https://u2"}])
 
 
 if __name__ == "__main__":

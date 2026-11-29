@@ -1,7 +1,7 @@
 """feishu_push：把结构化摘要以飞书 post 富文本推送到指定 open_id。
 
 纯逻辑（可单测）：build_post_content。
-main()：取 tenant_access_token → 发 post 消息。
+main()：取 tenant_access_token → 发 post 消息（各 1 次重试）。
 密钥通过环境变量注入（FEISHU_APP_SECRET），提交版不含明文。
 """
 
@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 import urllib.request
 
 APP_ID = os.environ.get("FEISHU_APP_ID", "cli_ab83371939f85bb5")
@@ -21,51 +22,63 @@ SEND_URL = "https://open.feishu.cn/open-apis/im/v1/messages"
 
 
 def build_post_content(digest: dict) -> dict:
-    """构造飞书 post 内容：每个栏目一个标题段 + 每条一个「文本 + 链接」段。"""
+    """构造飞书 post 内容：每栏目一个标题段，每条「文本段 + 链接段」两个独立段落（避免同段内联）。"""
     title = digest.get("title", "")
     content = []
     for section in digest.get("sections", []):
         name = section.get("name", "")
         content.append([{"tag": "text", "text": f"【{name}】"}])
         for j, item in enumerate(section.get("items", []), start=1):
-            text = f"{j}. {item.get('title', '')} — {item.get('summary', '')}"
-            content.append(
-                [
-                    {"tag": "text", "text": text},
-                    {"tag": "a", "text": "🔗", "href": item.get("url", "")},
-                ]
-            )
+            title_txt = (item.get("title") or "").strip()
+            summary = (item.get("summary") or "").strip()
+            url = (item.get("url") or "").strip()
+            text = f"{j}. {title_txt}" + (f" — {summary}" if summary else "")
+            content.append([{"tag": "text", "text": text}])
+            if url:
+                content.append([{"tag": "a", "text": "🔗", "href": url}])
     return {"zh_cn": {"title": title, "content": content}}
 
 
+def _post_json(url: str, body: dict, headers: dict, retries: int = 1, timeout: int = 15) -> dict:
+    last = None
+    for attempt in range(retries + 1):
+        try:
+            req = urllib.request.Request(
+                url, data=json.dumps(body).encode("utf-8"), headers=headers
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            last = exc
+            if attempt < retries:
+                time.sleep(1)
+    raise last
+
+
 def get_tenant_access_token(app_id: str, app_secret: str) -> str:
-    body = json.dumps({"app_id": app_id, "app_secret": app_secret}).encode("utf-8")
-    req = urllib.request.Request(
-        TOKEN_URL, data=body, headers={"Content-Type": "application/json; charset=utf-8"}
+    data = _post_json(
+        TOKEN_URL,
+        {"app_id": app_id, "app_secret": app_secret},
+        {"Content-Type": "application/json; charset=utf-8"},
     )
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
     if data.get("code") != 0:
         raise RuntimeError(f"token error: {data.get('code')} {data.get('msg')}")
     return data["tenant_access_token"]
 
 
 def send_post(token: str, receive_id: str, post_content: dict) -> str:
-    body = {
-        "receive_id": receive_id,
-        "msg_type": "post",
-        "content": json.dumps(post_content, ensure_ascii=False),
-    }
-    req = urllib.request.Request(
+    data = _post_json(
         SEND_URL + "?receive_id_type=open_id",
-        data=json.dumps(body).encode("utf-8"),
-        headers={
+        {
+            "receive_id": receive_id,
+            "msg_type": "post",
+            "content": json.dumps(post_content, ensure_ascii=False),
+        },
+        {
             "Content-Type": "application/json; charset=utf-8",
             "Authorization": f"Bearer {token}",
         },
     )
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
     if data.get("code") != 0:
         raise RuntimeError(f"send error: {data.get('code')} {data.get('msg')}")
     return data.get("data", {}).get("message_id", "")
