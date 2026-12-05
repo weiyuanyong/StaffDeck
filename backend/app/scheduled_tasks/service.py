@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field, ValidationError
-from sqlalchemy import or_, update
+from sqlalchemy import func, or_, update
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
 
@@ -52,6 +52,8 @@ LEASE_SECONDS = 15 * 60
 WORKER_SLEEP_SECONDS = 5
 MISFIRE_GRACE_SECONDS = max(30, WORKER_SLEEP_SECONDS * 2)
 CONFLICT_RETRY_SECONDS = 15
+FAILURE_RETRY_DELAY_SECONDS = 5 * 60
+MAX_DAILY_FAILURE_RETRIES = 3
 SCHEDULE_TYPES = {"once", "daily", "weekly", "monthly"}
 SOP_VERSION_POLICIES = {"latest", "pinned"}
 SOP_SNAPSHOT_METADATA_KEY = "_sop_snapshot"
@@ -379,6 +381,9 @@ def execute_scheduled_task(
     skipped = _skip_misfired_run(db, task, scheduled_for, manual)
     if skipped is not None:
         return skipped
+    skipped = _skip_if_already_succeeded_today(db, task, scheduled_for, manual)
+    if skipped is not None:
+        return skipped
     run = _prepare_scheduled_task_run(db, task, scheduled_for, manual)
     if run.status != "running" or not run.session_id:
         return run
@@ -395,6 +400,9 @@ def start_scheduled_task_async(
     _bind_scheduled_actor(db, task)
     scheduled_for = scheduled_for or task.next_run_at or utc_now()
     skipped = _skip_misfired_run(db, task, scheduled_for, manual)
+    if skipped is not None:
+        return skipped
+    skipped = _skip_if_already_succeeded_today(db, task, scheduled_for, manual)
     if skipped is not None:
         return skipped
     run = _prepare_scheduled_task_run(db, task, scheduled_for, manual)
@@ -515,6 +523,93 @@ def _skip_misfired_run(
     return run
 
 
+def _local_day_bounds(task: ScheduledTask, now: datetime) -> tuple[datetime, datetime]:
+    """任务时区下 now 所在自然日的 [start_utc, end_utc)（naive UTC）。"""
+    local = _to_local(now, task.timezone)
+    day_start = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    day_end = day_start + timedelta(days=1)
+    return _to_utc_naive(day_start), _to_utc_naive(day_end)
+
+
+def _already_succeeded_today(db: Session, task: ScheduledTask, now: datetime) -> bool:
+    start, end = _local_day_bounds(task, now)
+    row = db.exec(
+        select(ScheduledTaskRun.id)
+        .where(
+            ScheduledTaskRun.scheduled_task_id == task.id,
+            ScheduledTaskRun.status == "succeeded",
+            ScheduledTaskRun.finished_at >= start,
+            ScheduledTaskRun.finished_at < end,
+        )
+        .limit(1)
+    ).first()
+    return row is not None
+
+
+def _today_failed_count(
+    db: Session,
+    task: ScheduledTask,
+    now: datetime,
+    *,
+    exclude_run_id: str | None = None,
+) -> int:
+    start, end = _local_day_bounds(task, now)
+    conditions = [
+        ScheduledTaskRun.scheduled_task_id == task.id,
+        ScheduledTaskRun.status == "failed",
+        ScheduledTaskRun.finished_at >= start,
+        ScheduledTaskRun.finished_at < end,
+    ]
+    if exclude_run_id:
+        conditions.append(ScheduledTaskRun.id != exclude_run_id)
+    return int(
+        db.exec(select(func.count()).select_from(ScheduledTaskRun).where(*conditions)).one() or 0
+    )
+
+
+def _skip_if_already_succeeded_today(
+    db: Session,
+    task: ScheduledTask,
+    scheduled_for: datetime,
+    manual: bool,
+    now: datetime | None = None,
+) -> ScheduledTaskRun | None:
+    """daily 任务当天已成功生成则跳过，避免重启/补跑重复生成。manual 触发不跳过。
+
+    不新增 run 记录（`(scheduled_task_id, scheduled_for)` 唯一约束下，
+    同一天补跑可能与已存在的成功记录共享 scheduled_for，插库会撞唯一约束）；
+    只把 next_run_at 推到下一周期，并返回当天那条成功记录作为"已跳过"信号。
+    """
+    if manual or task.schedule_type != "daily":
+        return None
+    now = now or utc_now()
+    if not _already_succeeded_today(db, task, now):
+        return None
+    task.next_run_at = compute_next_run_at(task, after=now)
+    task.lease_owner = None
+    task.lease_until = None
+    task.updated_at = now
+    db.add(task)
+    db.commit()
+    succeeded = db.exec(
+        select(ScheduledTaskRun)
+        .where(
+            ScheduledTaskRun.scheduled_task_id == task.id,
+            ScheduledTaskRun.status == "succeeded",
+        )
+        .order_by(ScheduledTaskRun.finished_at.desc())
+        .limit(1)
+    ).first()
+    return succeeded
+
+
+def _should_retry_failure(db: Session, task: ScheduledTask, run: ScheduledTaskRun, manual: bool) -> bool:
+    if manual or task.status != "active" or task.schedule_type != "daily":
+        return False
+    prior_failures = _today_failed_count(db, task, utc_now(), exclude_run_id=run.id)
+    return prior_failures < MAX_DAILY_FAILURE_RETRIES
+
+
 def _bind_scheduled_actor(db, task):
     from staffdeck_harness.runtime.control_auth import provider
     from staffdeck_harness.runtime.actors import bind_actor
@@ -596,6 +691,8 @@ def _execute_prepared_scheduled_task(
         if isinstance(exc, ScheduledTaskAgentUnavailable):
             task.status = "paused"
             task.next_run_at = None
+        elif _should_retry_failure(db, task, run, manual):
+            task.next_run_at = utc_now() + timedelta(seconds=FAILURE_RETRY_DELAY_SECONDS)
     finally:
         task.lease_owner = None
         task.lease_until = None

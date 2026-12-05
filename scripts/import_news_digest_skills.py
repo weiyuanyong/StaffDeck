@@ -1,12 +1,12 @@
-"""创建「AI 资讯摘要员」员工 + 两个 general_skill + 每天 08:30 定时任务。
+"""创建「AI 资讯摘要员」员工 + 三个 general_skill + 每天 08:30 定时任务。
 
 用法（在 backend 目录下用 venv python 运行）：
     cd apps/digital-employees/backend
     .venv/Scripts/python.exe ../scripts/import_news_digest_skills.py
 
 前置：CLI 已登录（staffdeck auth login，默认 local profile，admin/admin）。
-幂等：员工按名称查重复用；skill 按 slug 走 import（后端更新已存在项）；
-      定时任务按 title 查重，已存在则跳过。
+幂等：员工按名称查重复用（persona_prompt 每次更新）；skill 按 slug 走 import（后端更新已存在项）；
+      定时任务按 title 查重复用（prompt 每次更新）。
 
 密钥：feishu_push 的 app_secret 在导入时内联进 DB 中的 push.py（提交版仍是环境变量占位，不含明文）。
       来源优先级：环境变量 FEISHU_APP_SECRET > 外层 devops/digital-employees/digital-employees-service.ps1。
@@ -39,13 +39,15 @@ AGENT_PERSONA = (
     "3) 每条含标题、一句话摘要、原始链接；"
     "4) 严格只保留发布时间在24小时内、无时间戳丢弃、URL 去重；"
     "5) 组装成 JSON {title, sections:[{name, items:[{title,summary,url}]}]}，调用 feishu_push 技能推送给韦元勇；"
-    "6) 若最终抓取失败，用 feishu_push 推送「今日摘要生成失败：<原因>」。"
+    "6) 再用同一份 JSON 调用 wechat_publish 技能，发布到公众号草稿箱（自动生成品牌封面与阅读原文汇总页）；"
+    "7) 若最终抓取失败，用 feishu_push 推送「今日摘要生成失败：<原因>」，此时不调用 wechat_publish。"
 )
 TASK_PROMPT = (
     "调用 tech_news_fetch 抓取过去24小时内容；失败则重试1次。"
     "成功后按四栏目（AI资讯 / 前沿技术 / Harness框架 / 最新技术）各3~5条总结，每条含标题、一句话摘要、链接。"
-    "组装成 {title, sections:[{name, items:[{title,summary,url}]}]} 调用 feishu_push 推送。"
-    "若抓取仍失败，用 feishu_push 推送「今日摘要生成失败：<原因>」。"
+    "组装成 {title, sections:[{name, items:[{title,summary,url}]}]}，先调用 feishu_push 推送，"
+    "再用同一份 JSON 调用 wechat_publish 发布到公众号草稿箱。"
+    "若抓取仍失败，用 feishu_push 推送「今日摘要生成失败：<原因>」，且不调用 wechat_publish。"
 )
 
 
@@ -114,13 +116,16 @@ def main() -> int:
             if isinstance(a, dict) and a.get("name") == AGENT_NAME:
                 agent_id = a.get("id")
         if agent_id:
-            print(f"[agent] 复用已存在: {agent_id}")
+            print(f"[agent] 复用已存在: {agent_id}，更新 persona_prompt")
+            etag = client.agents.get(agent_id).etag or ""
+            r = client.agents.update(agent_id, {"persona_prompt": AGENT_PERSONA}, if_match=etag)
+            print(f"[agent] 更新 persona: status={r.status_code}")
         else:
             r = client.agents.create(
                 {
                     "name": AGENT_NAME,
                     "source_mode": "blank",
-                    "description": "每天 08:30 抓取过去24h的AI资讯/前沿技术/Agent框架(harness)/最新技术，总结后经飞书推送",
+                    "description": "每天 08:30 抓取过去24h的AI资讯/前沿技术/Agent框架(harness)/最新技术，总结后经飞书推送并发布公众号草稿",
                     "persona_prompt": AGENT_PERSONA,
                 }
             )
@@ -145,6 +150,15 @@ def main() -> int:
                 "用飞书「ai-助理」把结构化摘要以post富文本私聊推送给韦元勇",
                 [("SKILL.md", read("feishu_push", "SKILL.md")), ("push.py", push_py)],
             ),
+            (
+                "wechat_publish",
+                "wechat_publish",
+                "把结构化摘要发布到公众号草稿箱（正文纯文本URL+品牌封面+阅读原文汇总页）",
+                [
+                    ("SKILL.md", read("wechat_publish", "SKILL.md")),
+                    ("publish.py", read("wechat_publish", "publish.py")),
+                ],
+            ),
         ]:
             r = client.skills.create(agent_id, skill_body(slug, name, desc, files))
             d = r.data or {}
@@ -156,7 +170,9 @@ def main() -> int:
             if isinstance(t, dict) and t.get("title") == TASK_TITLE:
                 existing_task = t.get("id")
         if existing_task:
-            print(f"[task] 已存在，跳过: {existing_task}")
+            print(f"[task] 已存在，更新 prompt: {existing_task}")
+            r = client.scheduled_tasks.update(agent_id, existing_task, {"prompt": TASK_PROMPT})
+            print(f"[task] 更新 prompt: status={r.status_code}")
         else:
             r = client.scheduled_tasks.create(
                 agent_id,

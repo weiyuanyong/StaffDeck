@@ -15,9 +15,11 @@ FIXTURES = os.path.join(BACKEND, "app", "db", "seed_fixtures", "news_digest")
 
 sys.path.insert(0, os.path.join(FIXTURES, "tech_news_fetch"))
 sys.path.insert(0, os.path.join(FIXTURES, "feishu_push"))
+sys.path.insert(0, os.path.join(FIXTURES, "wechat_publish"))
 
 import fetch  # noqa: E402
 import push  # noqa: E402
+import publish  # noqa: E402
 
 UTC = datetime.timezone.utc
 
@@ -131,6 +133,61 @@ class TestBuildPostContent(unittest.TestCase):
         self.assertEqual(content[2], [{"tag": "a", "text": "🔗", "href": "https://u1"}])
         self.assertEqual(content[3], [{"tag": "text", "text": "2. t2 — s2"}])
         self.assertEqual(content[4], [{"tag": "a", "text": "🔗", "href": "https://u2"}])
+
+
+class TestDeriveDate(unittest.TestCase):
+    def test_extracts_from_title(self):
+        digest = {"title": "【AI 资讯】2026/11/30"}
+        self.assertEqual(publish.derive_date(digest, now=dt("2026-12-01T08:00:00+00:00")), "2026/11/30")
+
+    def test_fallback_to_today(self):
+        digest = {"title": "每日 AI 资讯摘要"}
+        self.assertEqual(publish.derive_date(digest, now=dt("2026-12-01T08:00:00+00:00")), "2026/12/01")
+
+
+class TestBuildMarkdown(unittest.TestCase):
+    def test_structure(self):
+        digest = {
+            "title": "【AI 资讯】2026/11/30",
+            "sections": [
+                {
+                    "name": "AI 资讯",
+                    "items": [{"title": "t1", "summary": "s1", "url": "https://u1"}],
+                },
+                {
+                    "name": "前沿技术",
+                    "items": [{"title": "t2", "summary": "s2", "url": "https://u2"}],
+                },
+            ],
+        }
+        md = publish.build_markdown(digest)
+        # 首栏无标题，次栏有 ## 【前沿技术】
+        self.assertNotIn("## 【AI 资讯】", md)
+        self.assertIn("## 【前沿技术】", md)
+        self.assertIn("**1. t1** — s1", md)
+        self.assertIn("🔗 https://u1", md)
+        self.assertIn("**1. t2** — s2", md)
+        self.assertIn("🔗 https://u2", md)
+        # 链接必须是纯文本，不能是 markdown 链接
+        self.assertNotIn("[🔗]", md)
+
+
+class TestBuildItems(unittest.TestCase):
+    def test_maps_summary_to_desc_and_source_host(self):
+        digest = {
+            "sections": [
+                {
+                    "name": "AI 资讯",
+                    "items": [{"title": "t", "summary": "s", "url": "https://www.qbitai.com/2026/11/x.html"}],
+                }
+            ]
+        }
+        items = publish.build_items(digest, "2026/11/30")
+        self.assertEqual(items["date"], "2026/11/30")
+        item = items["sections"][0]["items"][0]
+        self.assertEqual(item["title"], "t")
+        self.assertEqual(item["desc"], "s")
+        self.assertEqual(item["source"], "www.qbitai.com")
 
 
 if __name__ == "__main__":
