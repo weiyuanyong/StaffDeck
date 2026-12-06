@@ -192,3 +192,17 @@ class TestBuildItems(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestPublishFailureSafety(unittest.TestCase):
+    def test_asset_failure_never_creates_draft(self):
+        from unittest.mock import patch
+        with patch.object(publish, "_load_env_dev", return_value={"WECHAT_DRAFT_INTERNAL_TOKEN": "test"}), patch.object(publish, "_run", side_effect=RuntimeError("cover failed")), patch.object(publish, "_write_draft") as create:
+            self.assertEqual(publish.main(['{"title":"2026/12/06","sections":[]}']), 1)
+            create.assert_not_called()
+
+    def test_resume_uses_existing_draft(self):
+        from unittest.mock import patch
+        with patch.object(publish, "_load_env_dev", return_value={"WECHAT_DRAFT_INTERNAL_TOKEN": "test"}), patch.object(publish, "_run", return_value="deployed: https://www.youzhi.tech/ai-news-2026-12-06.html"), patch.object(publish, "_write_draft") as create:
+            self.assertEqual(publish.main(['{"title":"2026/12/06","sections":[]}', '--draft-media-id', 'existing']), 0)
+            create.assert_not_called()

@@ -7,6 +7,7 @@ main()：写草稿 → 生成封面 → 生成汇总页并部署 → 换封面 �
 
 from __future__ import annotations
 
+import argparse
 import datetime
 import json
 import re
@@ -115,7 +116,7 @@ def _write_draft(title: str, markdown: str, internal_token: str) -> str:
 
 def _run(argv: list[str], timeout: int = 180) -> str:
     """跑一个 devops 脚本，返回 stdout；非零退出抛错（带 stderr）。"""
-    proc = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    proc = subprocess.run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
     if proc.returncode != 0:
         raise RuntimeError(
             f"子进程失败({proc.returncode}): {' '.join(argv)}\n{proc.stderr[-800:]}"
@@ -128,8 +129,14 @@ def main(argv=None) -> int:
     if not argv:
         print(json.dumps({"ok": False, "error": "缺少摘要参数"}, ensure_ascii=False), file=sys.stderr)
         return 1
+    media_id = ""
     try:
-        digest = json.loads(argv[0])
+        parser = argparse.ArgumentParser()
+        parser.add_argument("digest")
+        parser.add_argument("--draft-media-id", default="")
+        args = parser.parse_args(argv)
+        media_id = args.draft_media_id
+        digest = json.loads(args.digest)
         env = _load_env_dev()
         internal_token = env.get("WECHAT_DRAFT_INTERNAL_TOKEN", "")
         if not internal_token:
@@ -140,9 +147,6 @@ def main(argv=None) -> int:
 
         with tempfile.TemporaryDirectory(prefix="wechat-publish-") as workdir:
             workdir = Path(workdir)
-
-            # 1) 写草稿
-            media_id = _write_draft(title, build_markdown(digest), internal_token)
 
             # 2) 封面（Playwright 需根 .venv）
             cover_png = workdir / "cover.png"
@@ -156,6 +160,9 @@ def main(argv=None) -> int:
             if not m:
                 raise RuntimeError(f"汇总页部署未返回 URL: {out[-300:]}")
             summary_url = m.group(1).strip()
+
+            if not media_id:
+                media_id = _write_draft(title, build_markdown(digest), internal_token)
 
             # 4) 换封面（保留 content_source_url）
             _run([ROOT_PY, str(COVER_DIR / "set_cover.py"), "--image", str(cover_png), "--draft-media-id", media_id])
@@ -171,7 +178,7 @@ def main(argv=None) -> int:
         )
         return 0
     except Exception as exc:  # noqa: BLE001
-        print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False), file=sys.stderr)
+        print(json.dumps({"ok": False, "error": str(exc), "draft_media_id": media_id, "resume_required": bool(media_id)}, ensure_ascii=False), file=sys.stderr)
         return 1
 
 

@@ -15,3 +15,11 @@ description: 把结构化摘要发布到公众号草稿箱（正文纯文本 URL
 - 调用方式：`python publish.py '<上述 JSON>'`。
 - 成功 stdout 输出 `{"ok":true,"draft_media_id":"...","summary_url":"...","date":"..."}`；失败 stderr 输出原因并返回非零退出码。
 - 最后一步「预览/发布」需人工在公众号后台操作（个人订阅号发布接口已回收）。
+
+
+## Failure and recovery contract
+- Always execute publish.py; never substitute a direct draft/add call.
+- Assets are prepared before creating a draft. Success requires cover and source URL readback verification.
+- On nonzero exit or ok=false, report failure, not publication success.
+- If draft_media_id is returned on failure, retry with the SAME digest and `--draft-media-id <id>`; never create another draft for this retry.
+- If creation times out without a media ID, stop and inspect the draft box before retrying: the server may already have created it.
